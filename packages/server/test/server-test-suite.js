@@ -749,6 +749,15 @@ function runTests(state) {
       expect(statistics).toEqual([]);
     });
 
+    it('should reject a build with no runs even when its project has other runs', async () => {
+      client.setBuildToken(projectA.token);
+      await expect(client.sealBuild(projectA.id, buildB.id)).rejects.toMatchObject({
+        status: 422,
+        body: '{"message":"Invalid build"}',
+      });
+      expect(await client.findBuildById(projectA.id, buildB.id)).toEqual(buildB);
+    });
+
     it('should seal the build', async () => {
       client.setBuildToken(projectA.token);
       await client.sealBuild(projectA.id, buildA.id);

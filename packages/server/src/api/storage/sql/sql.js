@@ -492,7 +492,11 @@ class SqlStorageMethod {
     build = {...clone(build), lifecycle: 'sealed'};
 
     log('[sealBuild] validating buildId');
-    const runs = await this.getRuns(projectId, buildId);
+    const runs = await this._findAll(runModel, {
+      where: {projectId, buildId},
+      attributes: ['id'],
+      limit: 1,
+    });
     if (!runs.length) throw new E422('Invalid build');
 
     log('[sealBuild] starting transaction');
