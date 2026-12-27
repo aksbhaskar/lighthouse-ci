@@ -22,7 +22,7 @@
  *    3. A request is reissued whenever the parameters have changed.
  */
 
-import {useState, useEffect, useMemo} from 'preact/hooks';
+import {useState, useEffect, useLayoutEffect, useMemo} from 'preact/hooks';
 import ApiClient from '@lhci/utils/src/api-client.js';
 import _ from '@lhci/utils/src/lodash.js';
 
@@ -266,37 +266,53 @@ export function useOptionalBuildById(projectId, buildId) {
  * @return {[LoadingState, Array<LHCI.ServerCommand.Statistic> | undefined]}
  */
 export function useBuildStatistics(projectId, buildIds) {
-  const [loadingState, setLoadingState] = useState(/** @type {LoadingState} */ ('loading'));
-  const [statistics, setStatistics] = useState(
-    /** @type {Array<LHCI.ServerCommand.Statistic> | undefined} */ (undefined)
+  const selection = useMemo(
+    () => ({
+      projectId,
+      buildIds,
+      pending: /** @type {LHCI.ServerCommand.Statistic[] | undefined} */ (undefined),
+    }),
+    [projectId, buildIds]
+  );
+  const [result, setResult] = useState(
+    /** @type {{selection: typeof selection, statistics?: LHCI.ServerCommand.Statistic[]} | undefined} */ (undefined)
   );
 
+  // Retire the batch at commit, before a late reply can race the next passive effect.
+  useLayoutEffect(() => {
+    selection.pending = [];
+    return () => {
+      selection.pending = undefined;
+    };
+  }, [selection]);
+
   useEffect(() => {
+    setResult(undefined);
+    const {projectId, buildIds} = selection;
     if (!buildIds || !projectId) return;
 
-    // Wrap in IIFE because the return value of useEffect should be a cleanup function, not a Promise.
-    (async () => {
-      try {
-        setStatistics(undefined);
-        setLoadingState('loading');
-
-        await Promise.all(
-          buildIds.map(async buildId => {
-            const response = await api.getStatistics(projectId, buildId);
-            setStatistics(existing => (existing || []).concat(response));
-          })
-        );
-
-        setStatistics(existing => existing || []);
-        setLoadingState('loaded');
-      } catch (err) {
+    // The chart needs a complete set. Preserve arrival order for tied build times.
+    Promise.all(
+      buildIds.map(async buildId => {
+        const response = await api.getStatistics(projectId, buildId);
+        if (!selection.pending) return;
+        for (const stat of response) selection.pending.push(stat);
+      })
+    ).then(
+      () => {
+        if (selection.pending) setResult({selection, statistics: selection.pending});
+      },
+      err => {
+        if (!selection.pending) return;
+        selection.pending = undefined;
         console.error(err); // eslint-disable-line no-console
-        setLoadingState('error');
+        setResult({selection});
       }
-    })();
-  }, [projectId, buildIds]);
+    );
+  }, [selection]);
 
-  return [loadingState, statistics];
+  if (!result || result.selection !== selection) return ['loading', undefined];
+  return result.statistics ? ['loaded', result.statistics] : ['error', undefined];
 }
 
 /**

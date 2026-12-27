@@ -9,7 +9,8 @@
 /* eslint-env jest */
 
 import {h} from 'preact';
-import {api} from '../../../../src/ui/hooks/use-api-data.jsx';
+import {act} from 'preact/test-utils';
+import {api, useBuildStatistics} from '../../../../src/ui/hooks/use-api-data.jsx';
 import {ProjectDashboard} from '../../../../src/ui/routes/project-dashboard/project-dashboard.jsx';
 import {render, cleanup, wait, createFetchMock} from '../../../test-utils.js';
 
@@ -27,6 +28,37 @@ describe('ProjectDashboard', () => {
       if (process.env.DEBUG) console.log('fetching', args); // eslint-disable-line
       return fetchMock(...args);
     };
+  });
+
+  it.each(['resolve', 'reject'])('ignores a stale statistics request on %s', async outcome => {
+    const Statistics = ({ids}) => {
+      const [status, stats] = useBuildStatistics('p', ids);
+      return <span>{status + ':' + (stats || []).map(stat => stat.value).join(',')}</span>;
+    };
+
+    let finish;
+    const pending = new Promise((resolve, reject) => {
+      finish = () => {
+        if (outcome === 'reject') reject(new Error('connection closed'));
+        else resolve([{value: 1}]);
+      };
+    });
+    const getStatistics = jest.spyOn(api, 'getStatistics');
+    getStatistics.mockReturnValueOnce(pending).mockResolvedValue([{value: 2}]);
+
+    const container = document.createElement('div');
+    try {
+      await act(() => render(<Statistics ids={['a']} />, {container}));
+      await act(() => render(<Statistics ids={['a', 'b']} />, {container}));
+      await wait(() => expect(container.textContent).toBe('loaded:2,2'));
+      await act(async () => {
+        finish();
+        await Promise.allSettled([pending]);
+      });
+      expect(container.textContent).toBe('loaded:2,2');
+    } finally {
+      getStatistics.mockRestore();
+    }
   });
 
   it('should render a message when no builds available', async () => {
